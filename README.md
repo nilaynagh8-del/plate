@@ -51,15 +51,14 @@ npm run dev
 
 ## Put it on your iPhone
 
-The app needs HTTPS to install properly (offline support and the camera). The free option is GitHub Pages:
+Plate is hosted on Vercel at **https://plate-cal.vercel.app**.
 
-1. Create a GitHub repository (for example `plate`) and push this folder to its `main` branch.
-2. In the repository, go to **Settings → Pages → Source** and choose **GitHub Actions**. The included workflow builds and deploys on every push.
-3. On your iPhone, open `https://<your-username>.github.io/plate/` in **Safari**, tap **Share → Add to Home Screen**, then open Plate from the Home Screen icon.
+1. On your iPhone, open that address in **Safari**, tap **Share → Add to Home Screen**.
+2. Open Plate from the Home Screen icon and set it up there. iOS keeps separate data for Safari and Home Screen apps.
 
-Set the app up from the Home Screen icon, not in a Safari tab. iOS keeps a separate data store for Home Screen web apps, so anything you enter in Safari won't show up in the installed app.
+Every phone has its own Plate. There is no shared account or server, so setting it up on another phone starts fresh with that person's own profile, log and passcode.
 
-Any static host works (Netlify, Cloudflare Pages, Vercel). Build with `BASE_PATH=/sub/path/` if it isn't served from the domain root.
+To deploy an update: `npx vercel deploy --prod` from this folder (needs `vercel login` once).
 
 ## Backups
 
