@@ -14,6 +14,8 @@ import { WORKOUTS } from '../lib/calc'
 import { DescribeSheet, FoodSheet, MACROS, SearchSheet } from './Food'
 import { ScanScreen } from './Scan'
 import { syncHealthFromClipboard, WeighInSheet, WorkoutSheet } from './Activity'
+import { InstallBanner } from './Install'
+import { shouldOfferInstall } from '../lib/platform'
 
 export function useAddActions(date: string, goToRecognition: () => void) {
   const ui = useUI()
@@ -153,6 +155,8 @@ export function Home({ date, setDate, goToRecognition }: { date: string; setDate
           )}
         </div>
       </div>
+
+      {shouldOfferInstall() && <InstallBanner />}
 
       {/* Week strip */}
       <div className="week">

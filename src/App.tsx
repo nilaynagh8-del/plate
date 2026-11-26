@@ -9,6 +9,8 @@ import { iso } from './lib/date'
 import { resumePending } from './lib/ai'
 import { haptic } from './lib/haptics'
 import { Onboarding } from './screens/Onboarding'
+import { InstallScreen } from './screens/Install'
+import { shouldOfferInstall } from './lib/platform'
 import { LockScreen } from './screens/Lock'
 import { AddMenu, Home, useAddActions } from './screens/Home'
 import { Progress } from './screens/Progress'
@@ -46,8 +48,6 @@ export default function App() {
   )
 }
 
-const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent)
-const standalone = (navigator as any).standalone === true || matchMedia('(display-mode: standalone)').matches
 
 function Root() {
   const loaded = useLiveQuery(async () => ({ s: await kvGet('settings'), p: (await kvGet<Profile>('profile')) ?? null }), [])
@@ -84,7 +84,7 @@ function Root() {
   if (!loaded || locked === null || onboarding === null) return <div className="app" />
 
   if (onboarding || !loaded.p) {
-    if (isIOS && !standalone && !skipInstall)
+    if (shouldOfferInstall() && !skipInstall)
       return (
         <InstallScreen
           onSkip={() => {
@@ -199,39 +199,4 @@ function DeepLink({ link, clear }: { link: string | null; clear: () => void }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [link])
   return null
-}
-
-function InstallScreen({ onSkip }: { onSkip: () => void }) {
-  return (
-    <div className="app" style={{ display: 'flex', flexDirection: 'column', padding: 'calc(var(--safe-top) + 60px) 24px calc(var(--safe-bottom) + 24px)' }}>
-      <div className="stack" style={{ alignItems: 'center', textAlign: 'center', gap: 12 }}>
-        <Logo size={72} />
-        <div className="title-1" style={{ marginTop: 10 }}>Add Plate to your Home Screen</div>
-        <div className="subhead secondary" style={{ maxWidth: 320, lineHeight: 1.4 }}>
-          It runs full screen like a regular app, works offline, and keeps your data in one place.
-        </div>
-      </div>
-      <div className="card stack" style={{ marginTop: 32, gap: 18 }}>
-        {[
-          ['share', <>Tap the <b>Share</b> button in Safari’s toolbar</>],
-          ['plus', <>Choose <b>Add to Home Screen</b></>],
-          ['check', <>Open <b>Plate</b> from your Home Screen</>],
-        ].map(([icon, text], i) => (
-          <div key={i} className="row gap-12">
-            <span className="row-icon" style={{ background: 'var(--fill)', color: 'var(--accent)', width: 38, height: 38, borderRadius: 11 }}>
-              <Icon name={icon as string} size={20} stroke={2.2} />
-            </span>
-            <span className="subhead">{text}</span>
-          </div>
-        ))}
-      </div>
-      <div style={{ flex: 1 }} />
-      <div className="footnote secondary center" style={{ marginBottom: 14, lineHeight: 1.4 }}>
-        Safari and the Home Screen app keep separate data, so set up from the Home Screen icon.
-      </div>
-      <button className="btn secondary block" onClick={onSkip}>
-        Continue in Safari
-      </button>
-    </div>
-  )
 }
