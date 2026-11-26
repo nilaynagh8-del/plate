@@ -21,29 +21,104 @@ export interface FoodAnalysis {
   sources?: Source[]
 }
 
-export const PROVIDERS: Record<Provider, { name: string; keyHint: string; keyUrl: string; detail: string }> = {
-  anthropic: {
-    name: 'Claude',
-    keyHint: 'sk-ant-…',
-    keyUrl: 'https://platform.claude.com/settings/keys',
-    detail: 'Most accurate portions. Can look up restaurant nutrition on the web.',
-  },
+export interface ProviderInfo {
+  name: string
+  free: boolean
+  keyHint: string
+  keyUrl: string
+  detail: string
+  howTo: string
+  web: boolean
+}
+
+export const PROVIDERS: Record<Provider, ProviderInfo> = {
   gemini: {
     name: 'Gemini',
+    free: true,
     keyHint: 'AIza…',
     keyUrl: 'https://aistudio.google.com/apikey',
-    detail: 'Has a free tier. Can use Google Search for restaurant nutrition.',
+    detail: 'Google. Best free option for photos, and looks up restaurant nutrition with Google Search.',
+    howTo: 'Sign in with your Google account, tap Create API key, copy it. No card needed.',
+    web: true,
+  },
+  groq: {
+    name: 'Groq',
+    free: true,
+    keyHint: 'gsk_…',
+    keyUrl: 'https://console.groq.com/keys',
+    detail: 'Very fast open models with a free daily allowance.',
+    howTo: 'Sign up (Google sign-in works), open API Keys, create one. No card needed.',
+    web: false,
+  },
+  openrouter: {
+    name: 'OpenRouter',
+    free: true,
+    keyHint: 'sk-or-…',
+    keyUrl: 'https://openrouter.ai/settings/keys',
+    detail: 'Free open models like Gemma and Nemotron. A good backup.',
+    howTo: 'Sign up, open Keys, create a key. Plate only uses models marked free.',
+    web: false,
+  },
+  mistral: {
+    name: 'Mistral',
+    free: true,
+    keyHint: 'API key',
+    keyUrl: 'https://console.mistral.ai/api-keys',
+    detail: 'Free Experiment plan with vision models.',
+    howTo: 'Sign up, pick the free Experiment plan (needs a phone number), then create a key.',
+    web: false,
+  },
+  anthropic: {
+    name: 'Claude',
+    free: false,
+    keyHint: 'sk-ant-…',
+    keyUrl: 'https://platform.claude.com/settings/keys',
+    detail: 'Most accurate portions, with web lookup. Pay per use.',
+    howTo: 'Create a key in the Claude Console and add credit.',
+    web: true,
   },
   openai: {
     name: 'OpenAI',
+    free: false,
     keyHint: 'sk-…',
     keyUrl: 'https://platform.openai.com/api-keys',
-    detail: 'Photo and text estimates. No web lookup.',
+    detail: 'Photo and text estimates. Pay per use.',
+    howTo: 'Create a key on the OpenAI platform and add credit.',
+    web: false,
   },
 }
 
+export const PROVIDER_ORDER: Provider[] = ['gemini', 'groq', 'openrouter', 'mistral', 'anthropic', 'openai']
+
 export function hasRecognition(s: Settings): boolean {
-  return !!s.ai.keys[s.ai.provider]
+  return PROVIDER_ORDER.some((p) => !!s.ai.keys[p])
+}
+
+/** Services to try, in order: the primary one first, then (if allowed) every other connected one */
+export function providerChain(s: Settings): Provider[] {
+  const connected = PROVIDER_ORDER.filter((p) => !!s.ai.keys[p])
+  const primary = s.ai.keys[s.ai.provider] ? s.ai.provider : connected[0]
+  if (!primary) return []
+  if (!s.ai.fallback) return [primary]
+  return [primary, ...connected.filter((p) => p !== primary)]
+}
+
+class ProviderError extends Error {
+  status: number
+  constructor(message: string, status: number) {
+    super(message)
+    this.status = status
+  }
+}
+
+/** Errors worth retrying on another model or service: limits, outages, unsupported input, unreadable output */
+function shouldFallBack(e: any): boolean {
+  const st = e?.status
+  const m = String(e?.message || '')
+  if (st === 429 || st === 404 || st === 408 || (st >= 500 && st < 600)) return true
+  if (/quota|rate|limit|exhausted|overloaded|unavailable|capacity|not found|does not support|image|vision|read the result/i.test(m)) return true
+  if (e instanceof SyntaxError || /fetch|network/i.test(m)) return true
+  return false
 }
 
 const SYSTEM = `You estimate nutrition for meals inside a personal calorie-tracking app. Accuracy matters more than speed: the person is using this to lose weight.
@@ -121,8 +196,36 @@ async function callAnthropic(s: Settings, system: string, input: Input): Promise
   }
 }
 
+function cachedModels(p: Provider): string[] {
+  try {
+    return JSON.parse(localStorage.getItem(`plate-models-${p}`) || '[]')
+  } catch {
+    return []
+  }
+}
+
 async function callGemini(s: Settings, system: string, input: Input): Promise<Output> {
-  const model = (s.ai.models.gemini || 'gemini-2.5-flash').replace(/^models\//, '')
+  const chosen = (s.ai.models.gemini || 'gemini-2.5-flash').replace(/^models\//, '')
+  // When the main Flash model hits its small free daily limit, Flash-Lite usually still has room
+  const ver = (id: string) => parseFloat((id.match(/(\d+(?:\.\d+)?)/) || [])[1] || '0')
+  const lite = cachedModels('gemini')
+    .filter((m) => /flash-lite/.test(m) && !/(preview|exp|tts|image|audio)/.test(m) && m !== chosen)
+    .sort((a, b) => ver(b) - ver(a))
+    .slice(0, 2)
+  const candidates = [chosen, ...(lite.length ? lite : ['gemini-2.5-flash-lite'].filter((m) => m !== chosen))]
+  let last: any
+  for (const model of candidates) {
+    try {
+      return await geminiOnce(s, model, system, input)
+    } catch (e: any) {
+      last = e
+      if (!shouldFallBack(e)) throw e
+    }
+  }
+  throw last
+}
+
+async function geminiOnce(s: Settings, model: string, system: string, input: Input): Promise<Output> {
   const parts: any[] = []
   if (input.image) parts.push({ inline_data: { mime_type: 'image/jpeg', data: input.image } })
   parts.push({ text: input.text })
@@ -137,10 +240,11 @@ async function callGemini(s: Settings, system: string, input: Input): Promise<Ou
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': s.ai.keys.gemini! },
     body: JSON.stringify(body),
   })
-  const json = await res.json()
-  if (!res.ok) throw new Error(json?.error?.message || `Gemini error ${res.status}`)
+  const json = await res.json().catch(() => ({}))
+  if (!res.ok) throw new ProviderError(json?.error?.message || `Gemini error ${res.status}`, res.status)
   const cand = json.candidates?.[0]
   const text = (cand?.content?.parts || []).map((p: any) => p.text || '').join('')
+  if (!text) throw new ProviderError('Gemini returned no answer', 502)
   const sources: Source[] = (cand?.groundingMetadata?.groundingChunks || [])
     .map((c: any) => c.web)
     .filter(Boolean)
@@ -148,36 +252,61 @@ async function callGemini(s: Settings, system: string, input: Input): Promise<Ou
   return { text, sources }
 }
 
-async function callOpenAI(s: Settings, system: string, input: Input): Promise<Output> {
-  const content: any[] = [{ type: 'text', text: input.text }]
-  if (input.image) content.push({ type: 'image_url', image_url: { url: `data:image/jpeg;base64,${input.image}` } })
-  const res = await fetch('https://api.openai.com/v1/chat/completions', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${s.ai.keys.openai}` },
-    body: JSON.stringify({
-      model: s.ai.models.openai || 'gpt-4o',
-      messages: [
-        { role: 'system', content: system },
-        { role: 'user', content },
-      ],
-      response_format: { type: 'json_object' },
-    }),
-  })
-  const json = await res.json()
-  if (!res.ok) throw new Error(json?.error?.message || `OpenAI error ${res.status}`)
-  return { text: json.choices?.[0]?.message?.content || '', sources: [] }
+const COMPAT_BASE: Partial<Record<Provider, string>> = {
+  openai: 'https://api.openai.com/v1',
+  groq: 'https://api.groq.com/openai/v1',
+  openrouter: 'https://openrouter.ai/api/v1',
+  mistral: 'https://api.mistral.ai/v1',
 }
 
-async function call(s: Settings, system: string, input: Input): Promise<Output> {
-  if (!navigator.onLine) throw new Error('You’re offline. Try again when you have a connection.')
-  switch (s.ai.provider) {
-    case 'gemini':
-      return callGemini(s, system, input)
-    case 'openai':
-      return callOpenAI(s, system, { ...input, web: false })
-    default:
-      return callAnthropic(s, system, input)
+/** OpenAI-style chat completions: OpenAI, Groq, OpenRouter, Mistral */
+async function callCompat(p: Provider, s: Settings, system: string, input: Input): Promise<Output> {
+  const dataUrl = input.image ? `data:image/jpeg;base64,${input.image}` : ''
+  const content: any[] = [{ type: 'text', text: input.text }]
+  if (input.image) content.push({ type: 'image_url', image_url: p === 'mistral' ? dataUrl : { url: dataUrl } })
+  const body: any = {
+    model: s.ai.models[p],
+    messages: [
+      { role: 'system', content: system },
+      { role: 'user', content },
+    ],
   }
+  if (p === 'openai' || p === 'mistral') body.response_format = { type: 'json_object' }
+  if (p !== 'openai') body.temperature = 0.2
+  const headers: Record<string, string> = { 'Content-Type': 'application/json', Authorization: `Bearer ${s.ai.keys[p]}` }
+  if (p === 'openrouter') headers['X-Title'] = 'Plate'
+  const res = await fetch(`${COMPAT_BASE[p]}/chat/completions`, { method: 'POST', headers, body: JSON.stringify(body) })
+  const json = await res.json().catch(() => ({}))
+  if (!res.ok) throw new ProviderError(json?.error?.message || json?.message || `${PROVIDERS[p].name} error ${res.status}`, res.status)
+  const msg = json.choices?.[0]?.message
+  const text =
+    typeof msg?.content === 'string' ? msg.content : Array.isArray(msg?.content) ? msg.content.map((c: any) => c.text || '').join('') : ''
+  if (!text) throw new ProviderError(`${PROVIDERS[p].name} returned no answer`, 502)
+  return { text, sources: [] }
+}
+
+async function callOne(p: Provider, s: Settings, system: string, input: Input): Promise<Output> {
+  const web = input.web && PROVIDERS[p].web
+  if (p === 'gemini') return callGemini(s, system, { ...input, web })
+  if (p === 'anthropic') return callAnthropic(s, system, { ...input, web })
+  return callCompat(p, s, system, { ...input, web: false })
+}
+
+/** Try each connected service in turn. Parsing happens inside the loop so unreadable output also moves on. */
+async function callParsed<T>(s: Settings, system: string, input: Input, parse: (o: Output) => T): Promise<T> {
+  if (!navigator.onLine) throw new Error('You’re offline. Try again when you have a connection.')
+  const chain = providerChain(s)
+  if (!chain.length) throw new Error('Connect a food recognition service in Settings.')
+  let last: any
+  for (const p of chain) {
+    try {
+      return parse(await callOne(p, s, system, input))
+    } catch (e: any) {
+      last = e
+      if (!shouldFallBack(e)) throw e
+    }
+  }
+  throw last
 }
 
 export function parseJSON(text: string): any {
@@ -252,10 +381,9 @@ export async function analyzeFood(req: AnalyzeRequest): Promise<FoodAnalysis> {
     lines.push(`The person says: "${req.correction}". Give a corrected estimate.`)
   }
   if (!lines.length) lines.push('Estimate the nutrition of this meal.')
-  const web = s.ai.webLookup && (req.origin === 'restaurant' || req.origin === 'packaged') && s.ai.provider !== 'openai'
+  const web = s.ai.webLookup && (req.origin === 'restaurant' || req.origin === 'packaged')
   const image = req.image ? await blobToBase64(req.image) : undefined
-  const out = await call(s, SYSTEM, { image, text: lines.join('\n'), web })
-  return normalize(parseJSON(out.text), out.sources)
+  return callParsed(s, SYSTEM, { image, text: lines.join('\n'), web }, (out) => normalize(parseJSON(out.text), out.sources))
 }
 
 export async function estimateWorkout(description: string): Promise<{ name: string; minutes: number; calories: number }> {
@@ -267,11 +395,12 @@ export async function estimateWorkout(description: string): Promise<{ name: stri
   const age = p ? ageFrom(p.birthday) : 30
   const system =
     'You estimate calories burned during exercise using MET values and the person\'s body data. Reply with ONLY JSON: {"name": string (short activity name), "minutes": number, "calories": number (active calories, excluding resting burn)}'
-  const out = await call(s, system, {
-    text: `Person: ${p?.sex || 'unknown sex'}, ${age} years, ${kg.toFixed(1)} kg.\nWorkout: ${description}`,
-    web: false,
-  })
-  const j = parseJSON(out.text)
+  const j = await callParsed(
+    s,
+    system,
+    { text: `Person: ${p?.sex || 'unknown sex'}, ${age} years, ${kg.toFixed(1)} kg.\nWorkout: ${description}`, web: false },
+    (out) => parseJSON(out.text),
+  )
   return { name: String(j.name || 'Workout').slice(0, 40), minutes: Math.round(num(j.minutes)), calories: Math.round(num(j.calories)) }
 }
 
@@ -292,6 +421,31 @@ export async function listModels(provider: Provider, key: string): Promise<strin
       .filter((m: any) => (m.supportedGenerationMethods || []).includes('generateContent') && /gemini/.test(m.name) && !/(tts|image|embedding|audio|live)/.test(m.name))
       .map((m: any) => m.name.replace(/^models\//, ''))
       .reverse()
+  }
+  if (provider === 'openrouter') {
+    const check = await fetch('https://openrouter.ai/api/v1/key', { headers: { Authorization: `Bearer ${key}` } })
+    if (!check.ok) throw new Error('Invalid key')
+    const j = await (await fetch('https://openrouter.ai/api/v1/models')).json()
+    // Only free models that can see images
+    return (j.data || [])
+      .filter(
+        (m: any) =>
+          /:free$/.test(m.id) && +m.pricing?.prompt === 0 && +m.pricing?.completion === 0 && (m.architecture?.input_modalities || []).includes('image'),
+      )
+      .map((m: any) => m.id as string)
+  }
+  if (provider === 'mistral') {
+    const res = await fetch('https://api.mistral.ai/v1/models', { headers: { Authorization: `Bearer ${key}` } })
+    const j = await res.json()
+    if (!res.ok) throw new Error(j?.message || 'Invalid key')
+    const vision = (j.data || []).filter((m: any) => m.capabilities?.vision && m.capabilities?.completion_chat)
+    return [...new Set<string>(vision.map((m: any) => m.id))]
+  }
+  if (provider === 'groq') {
+    const res = await fetch('https://api.groq.com/openai/v1/models', { headers: { Authorization: `Bearer ${key}` } })
+    const j = await res.json()
+    if (!res.ok) throw new Error(j?.error?.message || 'Invalid key')
+    return (j.data || []).map((m: any) => m.id as string).filter((id: string) => !/(whisper|tts|guard|embed|orpheus|playai|distil)/i.test(id))
   }
   const res = await fetch('https://api.openai.com/v1/models', { headers: { Authorization: `Bearer ${key}` } })
   const j = await res.json()
@@ -355,7 +509,7 @@ export async function runAnalysis(id: string, extra?: { correction?: string }) {
 export function friendlyError(err: any): string {
   const m = String(err?.message || err || '')
   if (/401|authentication|invalid.*key|API key/i.test(m)) return 'The recognition key was rejected. Check it in Settings.'
-  if (/429|rate|quota/i.test(m)) return 'Rate limit reached. Try again in a minute.'
+  if (/429|rate|quota|exhausted|limit/i.test(m)) return 'Free limit reached for now. Connect another free service in Settings, or try again later.'
   if (/credit|billing|balance/i.test(m)) return 'Your API account is out of credit.'
   if (/fetch|network|Failed to fetch|offline/i.test(m)) return 'No connection. Tap to try again.'
   return m.length > 120 ? m.slice(0, 117) + '…' : m || 'Something went wrong.'

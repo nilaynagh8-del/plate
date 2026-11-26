@@ -456,3 +456,5 @@ input[type='range'].slider::-webkit-slider-thumb {
 .segmented.on-dark button.on { color: #000; }
 .segmented.on-dark .thumb { background: #fff; }
 .camera .field::placeholder { color: rgba(255, 255, 255, 0.45); }
+
+.provider-row + .provider-row::before { content: ''; position: absolute; top: 0; left: 16px; right: 0; height: 0.5px; background: var(--sep); z-index: 1; }

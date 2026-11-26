@@ -309,7 +309,7 @@ export function Onboarding({ onFinish }: { onFinish: () => void }) {
     ),
     security: () => <SecurityStep />,
     recognition: () => (
-      <Q title="Turn on food scanning" sub="Plate uses your own API key to estimate calories from photos and look up restaurant nutrition. You can do this later.">
+      <Q title="Turn on food scanning" sub="Photo scanning runs on a free service with your own key. Google Gemini takes about a minute to set up and needs no card. You can do this later.">
         <RecognitionForm s={s} />
       </Q>
     ),

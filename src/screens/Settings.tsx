@@ -8,9 +8,9 @@ import { range } from '../ui/kit'
 import { ACTIVITY } from '../lib/calc'
 import { addDays, ageFrom, diffDays, fmtLong, iso, WEEKDAYS } from '../lib/date'
 import { fmtHeight, fmtNum, fmtWeight } from '../lib/units'
-import { updateSettings, useSettings, type Accent, type Settings } from '../lib/settings'
+import { updateSettings, useSettings, type Accent, type Provider, type Settings } from '../lib/settings'
 import { recomputePlan, useLatestWeight, usePlan } from '../lib/data'
-import { PROVIDERS } from '../lib/ai'
+import { PROVIDER_ORDER, PROVIDERS, providerChain } from '../lib/ai'
 import { biometricsAvailable, registerBiometric } from '../lib/auth'
 import { eraseAll, exportBackup, importBackup, shareOrDownload } from '../lib/backup'
 import { haptic } from '../lib/haptics'
@@ -181,7 +181,7 @@ export function SettingsRoot() {
       </Group>
 
       <Group header="Tracking">
-        <Row icon="camera" iconBg={C.gray} label="Food recognition" value={s.ai.keys[s.ai.provider] ? PROVIDERS[s.ai.provider].name : 'Not set up'} onClick={() => nav.push(<RecognitionPage />)} />
+        <Row icon="camera" iconBg={C.gray} label="Food recognition" value={recognitionSummary(s)} onClick={() => nav.push(<RecognitionPage />)} />
         <Row icon="heart" iconBg={C.pink} label="Apple Health" value={s.health.enabled ? 'On' : 'Off'} onClick={() => nav.push(<HealthPage />)} />
         <Row icon="search" iconBg={C.blue} label="Food database" value={s.usdaKey ? 'Own key' : 'Default'} onClick={() => nav.push(<DatabasePage />)} />
       </Group>
@@ -494,53 +494,70 @@ function WeighInPage() {
 
 function RecognitionPage() {
   const s = useSettings()
-  const p = s.ai.provider
-  const connected = !!s.ai.keys[p]
   const ui = useUI()
-  let models: string[] = []
-  try {
-    models = JSON.parse(localStorage.getItem(`plate-models-${p}`) || '[]')
-  } catch {}
-  const chooseModel = () =>
-    ui.openSheet((c) => (
-      <>
-        <SheetHeader title="Model" />
-        <div className="sheet-body">
-          <div className="group">
-            {(models.length ? models : [s.ai.models[p]]).map((m) => (
-              <Row key={m} label={m} chevron={false} onClick={() => { updateSettings({ ai: { models: { [p]: m } } as any }); c() }} right={s.ai.models[p] === m ? <Icon name="check" size={20} stroke={2.8} style={{ color: 'var(--accent)' }} /> : undefined} />
-            ))}
+  const connected = PROVIDER_ORDER.filter((p) => s.ai.keys[p])
+  const chain = providerChain(s)
+  const chooseModel = (p: Provider) => {
+    let models: string[] = []
+    try {
+      models = JSON.parse(localStorage.getItem(`plate-models-${p}`) || '[]')
+    } catch {}
+    ui.openSheet(
+      (c) => (
+        <>
+          <SheetHeader title={`${PROVIDERS[p].name} model`} />
+          <div className="sheet-body">
+            <div className="group">
+              {(models.length ? models : [s.ai.models[p]]).map((m) => (
+                <Row
+                  key={m}
+                  label={m}
+                  chevron={false}
+                  onClick={() => {
+                    updateSettings({ ai: { models: { [p]: m } } as any })
+                    c()
+                  }}
+                  right={s.ai.models[p] === m ? <Icon name="check" size={20} stroke={2.8} style={{ color: 'var(--accent)' }} /> : undefined}
+                />
+              ))}
+            </div>
           </div>
-        </div>
-      </>
-    ), { full: models.length > 8 })
+        </>
+      ),
+      { full: models.length > 8 },
+    )
+  }
   return (
     <Page title="Food recognition" back="Settings">
-      <div className="card" style={{ marginTop: 14 }}>
-        <RecognitionForm s={s} />
-      </div>
-      {connected && (
+      <RecognitionForm s={s} />
+      {!!connected.length && (
         <>
-          <Group header="Analysis">
-            <Row label="Model" value={s.ai.models[p]} onClick={chooseModel} />
-            <div className="list-row">
-              <span className="label">Detail</span>
-              <Segmented value={s.ai.depth} onChange={(d) => updateSettings({ ai: { depth: d } as any })} options={[{ value: 'fast', label: 'Fast' }, { value: 'balanced', label: 'Balanced' }, { value: 'thorough', label: 'Thorough' }]} style={{ width: 230 }} />
-            </div>
+          <Group
+            header="Order"
+            footer={
+              s.ai.fallback
+                ? `Tries ${chain.map((p) => PROVIDERS[p].name).join(', then ')}.`
+                : `Only ${PROVIDERS[chain[0]].name} is used.`
+            }
+          >
+            <ToggleRow label="Switch services automatically" sub="When one is out of free requests for the day" on={s.ai.fallback} onChange={(v) => updateSettings({ ai: { fallback: v } as any })} />
           </Group>
-          <Group footer={p === 'openai' ? 'Web lookup isn’t available with OpenAI keys.' : 'For restaurant and packaged meals, looks up the official nutrition information online when it can.'}>
-            <ToggleRow label="Look up restaurant nutrition" on={s.ai.webLookup && p !== 'openai'} disabled={p === 'openai'} onChange={(v) => updateSettings({ ai: { webLookup: v } as any })} />
+          <Group header="Models">
+            {connected.map((p) => (
+              <Row key={p} label={PROVIDERS[p].name} value={s.ai.models[p]} onClick={() => chooseModel(p)} />
+            ))}
+          </Group>
+          {s.ai.keys.anthropic && (
+            <Group footer="Claude only. Thorough is slower and costs more.">
+              <div className="list-row">
+                <span className="label">Detail</span>
+                <Segmented value={s.ai.depth} onChange={(d) => updateSettings({ ai: { depth: d } as any })} options={[{ value: 'fast', label: 'Fast' }, { value: 'balanced', label: 'Balanced' }, { value: 'thorough', label: 'Thorough' }]} style={{ width: 230 }} />
+              </div>
+            </Group>
+          )}
+          <Group footer="With Gemini or Claude, restaurant and packaged meals are checked against official nutrition info online.">
+            <ToggleRow label="Look up restaurant nutrition" on={s.ai.webLookup} onChange={(v) => updateSettings({ ai: { webLookup: v } as any })} />
             <ToggleRow label="Keep meal photos" sub="Stored on this device only" on={s.ai.savePhotos} onChange={(v) => updateSettings({ ai: { savePhotos: v } as any })} />
-          </Group>
-          <Group>
-            <Row
-              label="Disconnect"
-              className="destructive"
-              chevron={false}
-              onClick={async () => {
-                if (await ui.confirm({ title: `Remove your ${PROVIDERS[p].name} key from this device?`, confirm: 'Remove key', destructive: true })) updateSettings((cur) => ({ ai: { keys: { ...cur.ai.keys, [p]: '' } } }))
-              }}
-            />
           </Group>
         </>
       )}
@@ -687,3 +704,9 @@ export function openRecognition(nav: ReturnType<typeof useNav>) {
   nav.push(<RecognitionPage />)
 }
 export { RecognitionPage }
+
+function recognitionSummary(s: Settings) {
+  const chain = providerChain(s)
+  if (!chain.length) return 'Not set up'
+  return chain.length > 1 ? `${PROVIDERS[chain[0]].name} +${chain.length - 1}` : PROVIDERS[chain[0]].name
+}

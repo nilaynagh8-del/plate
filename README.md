@@ -18,17 +18,19 @@ A private calorie and weight tracker for iPhone. It's a web app you add to your 
 - **Progress**: weight chart (1M to All, drag to scrub), 7-day calorie bars against your target, BMI, estimated maintenance, *measured* maintenance (learned from your intake and weight trend once there's enough data), and projected goal dates.
 - **Settings**: personal details, goal and target, macros (recommended or a custom split), exercise add-back, weigh-in day, food recognition provider and model, Apple Health, food database key, theme (Auto, Light, Dark), accent color, units, week start, Home screen cards, passcode and Face ID, auto-lock, backup export and restore, erase.
 
-## Food recognition (your own key)
+## Food recognition (free)
 
-Photo and description estimates use an AI model with **your** API key. The key is stored only on the phone. Pick one in Settings → Food recognition:
+Photo and description estimates run on an AI service with **your own key**, stored only on the phone. Four of them have free plans with no credit card. Set them up in Settings → Food recognition:
 
-| Provider | Get a key | Notes |
+| Service | Get a key | Notes |
 |---|---|---|
-| Claude | https://platform.claude.com/settings/keys | Default `claude-opus-5-5`. Can search the web for restaurant nutrition. |
-| Gemini | https://aistudio.google.com/apikey | Free tier. Uses Google Search for restaurant nutrition. |
-| OpenAI | https://platform.openai.com/api-keys | Photo and text only, no web lookup. |
+| Gemini (default) | https://aistudio.google.com/apikey | Best free option for photos. Uses Google Search for restaurant nutrition. |
+| Groq | https://console.groq.com/keys | Fast open models, free daily allowance. |
+| OpenRouter | https://openrouter.ai/settings/keys | Plate only uses models marked free (Gemma, Nemotron and others). |
+| Mistral | https://console.mistral.ai/api-keys | Free Experiment plan (needs a phone number). |
+| Claude, OpenAI | | Paid, optional. |
 
-After you connect, you can pick any model your key has access to, and set the detail level (Fast, Balanced or Thorough).
+Free plans have daily limits. When Gemini's main model runs out, Plate tries its lighter Flash-Lite model, and then every other service you've connected, in order. Connecting two or three free services makes running out very unlikely. Free plans may use what you send them to improve their models.
 
 ## Apple Health
 

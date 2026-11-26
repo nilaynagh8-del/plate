@@ -2,7 +2,7 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { db, kvGet, kvSet } from '../db'
 import type { Units } from './units'
 
-export type Provider = 'anthropic' | 'gemini' | 'openai'
+export type Provider = 'gemini' | 'groq' | 'openrouter' | 'mistral' | 'anthropic' | 'openai'
 export type Theme = 'system' | 'light' | 'dark'
 export type Accent = 'ink' | 'blue' | 'green' | 'orange' | 'indigo' | 'pink'
 
@@ -25,6 +25,7 @@ export interface Settings {
     provider: Provider
     keys: Partial<Record<Provider, string>>
     models: Record<Provider, string>
+    fallback: boolean
     depth: 'fast' | 'balanced' | 'thorough'
     webLookup: boolean
     savePhotos: boolean
@@ -50,9 +51,17 @@ export const DEFAULT_SETTINGS: Settings = {
   weighInPrompt: true,
   health: { enabled: false, manualInHealth: false },
   ai: {
-    provider: 'anthropic',
+    provider: 'gemini',
     keys: {},
-    models: { anthropic: 'claude-opus-5-5', gemini: 'gemini-2.5-flash', openai: 'gpt-4o' },
+    models: {
+      gemini: 'gemini-2.5-flash',
+      groq: 'meta-llama/llama-4-scout-17b-16e-instruct',
+      openrouter: 'google/gemma-4-31b-it:free',
+      mistral: 'mistral-small-latest',
+      anthropic: 'claude-opus-5-5',
+      openai: 'gpt-4o',
+    },
+    fallback: true,
     depth: 'balanced',
     webLookup: true,
     savePhotos: true,
